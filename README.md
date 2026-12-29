@@ -2,6 +2,8 @@
 
 A small Mac menu bar app that keeps your latest screenshots one click away, ready to drag into a message, an email or Claude.
 
+![The markup window and the list of latest screenshots](screenshot.png)
+
 - Click the menu bar icon or press **⇧⌘2** to see your latest screenshots.
 - Drag one out, or click it to copy. ⌘-click to pick several.
 - Hover to zoom in.
