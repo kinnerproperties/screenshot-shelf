@@ -6,7 +6,7 @@ A small Mac menu bar app that keeps your latest screenshots one click away, read
 - Drag one out, or click it to copy. ⌘-click to pick several.
 - Hover to zoom in.
 - Search by the words inside your screenshots.
-- Click the pencil to add arrows and boxes or black something out. It saves a copy and leaves the original alone.
+- Click the pencil to add arrows, boxes or text, or to black something out. It saves a copy and leaves the original alone.
 - It pops up by itself after each new screenshot.
 
 Everything stays on your Mac. The app never uses the internet.

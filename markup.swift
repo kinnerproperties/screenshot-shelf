@@ -1,12 +1,18 @@
-// Quick markup: arrow, box, black out. Done saves a new copy next to the original.
+// Quick markup: arrow, box, text, black out. Done saves a new copy next to the original.
 import AppKit
 
-enum Tool: Int { case arrow, box, blackout }
+enum Tool: Int { case arrow, box, text, blackout }
 
 struct Mark {
     let tool: Tool
     var from: NSPoint, to: NSPoint   // in image pixels, from the bottom left
     let line: CGFloat
+    var text = ""
+    /// Text height goes with the line width, so both look the same size on any screenshot.
+    static func font(_ line: CGFloat) -> NSFont { .systemFont(ofSize: line * 5.5, weight: .bold) }
+    var words: NSAttributedString {
+        NSAttributedString(string: text, attributes: [.font: Self.font(line), .foregroundColor: NSColor.systemRed])
+    }
     var rect: NSRect { NSRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(to.x - from.x), height: abs(to.y - from.y)) }
 
     func draw(_ c: CGContext) {
@@ -18,6 +24,11 @@ struct Mark {
             c.setShouldAntialias(false)
             c.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
             c.fill(rect.integral)
+        case .text:
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+            words.draw(at: from)
+            NSGraphicsContext.restoreGraphicsState()
         case .box:
             c.setStrokeColor(NSColor.systemRed.cgColor)
             c.setLineWidth(line)
@@ -43,9 +54,10 @@ struct Mark {
     }
 }
 
-final class Canvas: NSView {
+final class Canvas: NSView, NSTextFieldDelegate {
     let image: CGImage
-    var tool = Tool.arrow
+    var tool = Tool.arrow { didSet { finishText() } }
+    private(set) var typing: NSTextField?
     private(set) var marks: [Mark] = []
     private var current: Mark?
 
@@ -77,6 +89,8 @@ final class Canvas: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if typing != nil { return finishText() }   // a click elsewhere finishes the words being typed
+        if tool == .text { return startText(convert(event.locationInWindow, from: nil)) }
         let p = pixel(event)
         current = Mark(tool: tool, from: p, to: p, line: 4 / max(scale, 0.01))
     }
@@ -86,7 +100,66 @@ final class Canvas: NSView {
         current = nil
         needsDisplay = true
     }
-    func undo() { _ = marks.popLast(); needsDisplay = true }
+    private func startText(_ p: NSPoint) {
+        let field = NSTextField(string: "")
+        field.font = Mark.font(4)
+        field.textColor = .systemRed
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.placeholderString = "Type here"
+        field.delegate = self
+        field.sizeToFit()
+        let f = frameOfImage
+        let y = min(max(p.y - field.frame.height / 2, f.minY), max(f.maxY - field.frame.height, f.minY))
+        field.setFrameOrigin(NSPoint(x: min(max(p.x, f.minX), f.maxX - 20), y: y))
+        addSubview(field)
+        typing = field
+        fitText()
+        window?.makeFirstResponder(field)
+    }
+    /// Grows the field with the words, sliding left at the right edge so they stay on the screenshot.
+    private func fitText() {
+        guard let field = typing else { return }
+        let text = field.stringValue.isEmpty ? field.placeholderString! : field.stringValue
+        let width = ceil((text as NSString).size(withAttributes: [.font: field.font!]).width) + 12
+        let f = frameOfImage
+        field.frame = NSRect(x: max(min(field.frame.minX, f.maxX - width), f.minX), y: field.frame.minY,
+                             width: width, height: field.frame.height)
+    }
+    func finishText(keep: Bool = true) {
+        guard let field = typing else { return }
+        typing = nil
+        let text = field.stringValue.trimmingCharacters(in: .whitespaces), f = frameOfImage
+        if keep, !text.isEmpty {
+            // 2 points is the field's own inset.
+            let at = NSPoint(x: (field.frame.minX + 2 - f.minX) / scale, y: (field.frame.minY - f.minY) / scale)
+            marks.append(Mark(tool: .text, from: at, to: at, line: 4 / max(scale, 0.01), text: text))
+        }
+        field.removeFromSuperview()
+        window?.makeFirstResponder(self)
+        needsDisplay = true
+    }
+    func controlTextDidChange(_ note: Notification) { fitText() }
+    func control(_ c: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        switch command {
+        case #selector(NSResponder.insertNewline): finishText()
+        case #selector(NSResponder.cancelOperation): finishText(keep: false)
+        default: return false
+        }
+        return true
+    }
+    override func setFrameSize(_ size: NSSize) {
+        if size != frame.size { finishText() }
+        super.setFrameSize(size)
+        needsDisplay = true
+    }
+
+    func undo() {
+        if typing != nil { return finishText(keep: false) }
+        _ = marks.popLast()
+        needsDisplay = true
+    }
 
     /// A new flat picture at full size, with the marks painted in. `points` keeps a Retina screenshot's size.
     func png(points: NSSize) -> Data? {
@@ -128,7 +201,7 @@ final class MarkupWindow: NSWindow, NSWindowDelegate {
         delegate = self
         minSize = NSSize(width: 480, height: 280)
 
-        let tools = NSSegmentedControl(labels: ["Arrow", "Box", "Black out"], trackingMode: .selectOne,
+        let tools = NSSegmentedControl(labels: ["Arrow", "Box", "Text", "Black out"], trackingMode: .selectOne,
                                        target: self, action: #selector(pick))
         tools.selectedSegment = 0
         let undo = NSButton(title: "Undo", target: self, action: #selector(undoMark))
@@ -157,6 +230,7 @@ final class MarkupWindow: NSWindow, NSWindowDelegate {
     @objc private func undoMark() { canvas.undo() }
 
     @objc func save() {
+        canvas.finishText()
         guard !canvas.marks.isEmpty else { return close() }
         let folder = source.deletingLastPathComponent(), base = source.deletingPathExtension().lastPathComponent
         var target = folder.appendingPathComponent("\(base) marked.png"), n = 2
