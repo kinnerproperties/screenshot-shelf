@@ -36,5 +36,5 @@ cat > "$B/Contents/Info.plist" <<'P'
 P
 plutil -lint "$B/Contents/Info.plist" >/dev/null
 codesign --force --sign - "$B"
-rm -rf "$APP"; mv "$B" "$APP"
+mkdir -p "$HOME/Applications"; rm -rf "$APP"; mv "$B" "$APP"
 echo "Installed: $APP"
